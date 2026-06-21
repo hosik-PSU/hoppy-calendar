@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Fixed Horizon PWA v10.6 Stable</title>
+  <title>HP Calendar</title>
   <style>
     :root {
       --kr-bg: #071720;
@@ -1903,7 +1903,7 @@
 
     $("monthTitle").innerHTML = calendarTitleHtml(state.displayYear, state.displayMonth);
     const vb = $("versionBadge");
-    if (vb) vb.textContent = "v10.6";
+    if (vb) vb.textContent = "v10.7";
 
     const grid = $("grid");
     grid.innerHTML = "";
@@ -2259,7 +2259,7 @@
     const lines = [
       "BEGIN:VCALENDAR",
       "VERSION:2.0",
-      "PRODID:-//Fixed Horizon//PWA-v10.6-STABLE//EN",
+      "PRODID:-//Fixed Horizon//PWA-v10.7-STABLE//EN",
       "CALSCALE:GREGORIAN",
       `X-WR-CALNAME:${r.label}`,
       `X-WR-TIMEZONE:${r.timezone}`
@@ -2941,7 +2941,7 @@ window.addEventListener('error', function(e) {
   window.addEventListener("error", e => {
     const grid = document.getElementById("grid");
     if (grid && !grid.children.length) {
-      grid.innerHTML = '<div style="grid-column:1/-1;padding:18px;color:#fff;font-weight:800;">Calendar render error. Please clear imported data or reload v10.6.</div>';
+      grid.innerHTML = '<div style="grid-column:1/-1;padding:18px;color:#fff;font-weight:800;">Calendar render error. Please clear imported data or reload v10.7.</div>';
     }
   });
 </script>

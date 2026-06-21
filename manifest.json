@@ -1,8 +1,8 @@
 {
-  "name": "Hoppy Calendar",
-  "short_name": "Hoppy",
-  "description": "Hoppy Calendar v10.1 stable build with swipe navigation and event editing restored.",
-  "start_url": "./index.html?v=1010",
+  "name": "HP Calendar",
+  "short_name": "HP Calendar",
+  "description": "HP Calendar v10.7 stable GitHub Pages build.",
+  "start_url": "./index.html?v=1070",
   "scope": "./",
   "display": "standalone",
   "background_color": "#101820",
