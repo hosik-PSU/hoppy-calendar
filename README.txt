@@ -1,0 +1,1 @@
+Hoppy Calendar / Fixed Horizon PWA v10.1 stable Netlify-ready ZIP. Based on v10.0 swipe navigation. Removes the meaningless All-day label from the event detail popup and restores Edit for existing events. KOREA remains fixed to Asia/Seoul and U.S. remains fixed to America/Los_Angeles.
