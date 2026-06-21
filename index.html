@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Fixed Horizon PWA v10.5 Stable</title>
+  <title>Fixed Horizon PWA v10.6 Stable</title>
   <style>
     :root {
       --kr-bg: #071720;
@@ -237,6 +237,13 @@
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+    }
+
+    .pill.holiday {
+      color: #ff5252;
+      border-left-color: #ff5252;
+      background: rgba(255, 82, 82, .08);
+      font-weight: 800;
     }
 
     .pill.multi-day {
@@ -959,7 +966,7 @@
   };
 
   let state = {
-    version: "10.5",
+    version: "10.6",
     currentRegion: "kr",
     displayYear: 2026,
     displayMonth: 5,
@@ -1375,10 +1382,37 @@
     return ev && ev.time ? `${ev.time} ${title}`.trim() : title;
   }
 
+  const HOLIDAY_TITLES_KR = new Set([
+    "신정", "설날", "설날 연휴", "삼일절", "부처님오신날", "어린이날", "현충일",
+    "광복절", "추석", "추석 연휴", "개천절", "한글날", "성탄절",
+    "대체공휴일 (설날)", "대체공휴일 (삼일절)", "대체공휴일 (부처님오신날)",
+    "대체공휴일 (어린이날)", "대체공휴일 (광복절)", "대체공휴일 (추석)",
+    "대체공휴일 (개천절)", "대체공휴일 (한글날)", "대체공휴일 (성탄절)"
+  ]);
+
+  const HOLIDAY_TITLES_US = new Set([
+    "New Year's Day", "New Year's Day (Observed)", "Martin Luther King Jr. Day",
+    "Washington's Birthday", "Memorial Day", "Juneteenth National Independence Day",
+    "Juneteenth National Independence Day (Observed)", "Independence Day", "Independence Day (Observed)",
+    "Labor Day", "Columbus Day", "Veterans Day", "Veterans Day (Observed)",
+    "Thanksgiving Day", "Christmas Day", "Christmas Day (Observed)"
+  ]);
+
+  function isHolidayEvent(ev) {
+    if (!ev) return false;
+    if (ev.holiday === true || ev.isHoliday === true) return true;
+    const title = String(ev.title || "").trim();
+    if (!title || ev.time) return false;
+    if (ev.region === "kr") return HOLIDAY_TITLES_KR.has(title);
+    if (ev.region === "us") return HOLIDAY_TITLES_US.has(title);
+    return false;
+  }
+
   function eventSortGroup(ev) {
-    // 0 = timed single-day, 1 = no-time single-day, 2 = multi-day block.
-    if (isMultiDay(ev)) return 2;
-    return ev && ev.time ? 0 : 1;
+    // 0 = holiday, 1 = timed single-day, 2 = no-time single-day, 3 = multi-day block.
+    if (isHolidayEvent(ev)) return 0;
+    if (isMultiDay(ev)) return 3;
+    return ev && ev.time ? 1 : 2;
   }
 
   function eventSortTime(ev) {
@@ -1869,7 +1903,7 @@
 
     $("monthTitle").innerHTML = calendarTitleHtml(state.displayYear, state.displayMonth);
     const vb = $("versionBadge");
-    if (vb) vb.textContent = "v10.5";
+    if (vb) vb.textContent = "v10.6";
 
     const grid = $("grid");
     grid.innerHTML = "";
@@ -1948,7 +1982,9 @@
       list.slice(0, 3).forEach(ev => {
         const txt = displayEventText(ev);
         const classes = ["pill"];
-        if (isMultiDay(ev)) {
+        if (isHolidayEvent(ev)) {
+          classes.push("holiday");
+        } else if (isMultiDay(ev)) {
           classes.push("multi-day");
           if (!multiStartMarked) {
             classes.push("multi-start");
@@ -2198,7 +2234,7 @@
         const data = JSON.parse(reader.result);
         if (!data || !Array.isArray(data.events)) throw new Error("invalid");
         if (!confirm("Replace current data with this backup?")) return;
-        state = Object.assign({ version: "10.5", currentRegion: "kr", displayYear: 2026, displayMonth: 0, events: [] }, data);
+        state = Object.assign({ version: "10.6", currentRegion: "kr", displayYear: 2026, displayMonth: 0, events: [] }, data);
         save();
         render();
       } catch {
@@ -2223,7 +2259,7 @@
     const lines = [
       "BEGIN:VCALENDAR",
       "VERSION:2.0",
-      "PRODID:-//Fixed Horizon//PWA-v10.5-STABLE//EN",
+      "PRODID:-//Fixed Horizon//PWA-v10.6-STABLE//EN",
       "CALSCALE:GREGORIAN",
       `X-WR-CALNAME:${r.label}`,
       `X-WR-TIMEZONE:${r.timezone}`
@@ -2244,6 +2280,7 @@
           `SUMMARY:${icsEscape(ev.title)}`
         ];
 
+        if (isHolidayEvent(ev)) eventLines.push("CATEGORIES:HOLIDAY");
         if (ev.recurring && ev.recurrenceRaw) eventLines.push(`RRULE:${ev.recurrenceRaw}`);
         if (Array.isArray(ev.exdates) && ev.exdates.length) {
           eventLines.push(`EXDATE;VALUE=DATE:${ev.exdates.map(x => x.replace(/-/g, "")).join(",")}`);
@@ -2261,6 +2298,7 @@
           `SUMMARY:${icsEscape(ev.title)}`
         ];
 
+        if (isHolidayEvent(ev)) eventLines.push("CATEGORIES:HOLIDAY");
         if (ev.recurring && ev.recurrenceRaw) eventLines.push(`RRULE:${ev.recurrenceRaw}`);
         if (Array.isArray(ev.exdates) && ev.exdates.length) {
           eventLines.push(`EXDATE;TZID=${r.timezone}:${ev.exdates.map(x => x.replace(/-/g, "") + "T" + ev.time.replace(":", "") + "00").join(",")}`);
@@ -2610,9 +2648,15 @@
         let tzid = "";
         let rruleRaw = "";
         let durationLine = "";
+        let uidLine = "";
+        let descriptionLine = "";
+        let categoriesLine = "";
 
         for (const line of lines) {
           if (line.startsWith("SUMMARY")) title = icsUnescape(icsLineValue(line));
+          if (line.startsWith("UID")) uidLine = icsLineValue(line);
+          if (line.startsWith("DESCRIPTION")) descriptionLine = icsLineValue(line);
+          if (line.startsWith("CATEGORIES")) categoriesLine = icsLineValue(line);
           if (line.startsWith("DTSTART")) {
             dtLine = line;
             dt = icsLineValue(line);
@@ -2672,6 +2716,10 @@
         const exdates = parseExdates(lines, region);
         const exdateSet = new Set(exdates);
 
+        const holidayImportHint = /Korea-Public-Holidays|US-Federal-Holidays|PUBLIC-HOLIDAY|FEDERAL-HOLIDAY|HOLIDAY/i.test(
+          [uidLine, descriptionLine, categoriesLine].join(" ")
+        );
+
         const baseEvent = {
           region,
           timezone: REGIONS[region].timezone,
@@ -2681,6 +2729,7 @@
           allDay: isDateOnly || multiDay,
           importedAllDay: isDateOnly,
           importedDefaultEightAllDay,
+          holiday: holidayImportHint,
           sortKey: (time && !multiDay) ? Number(time.replace(":", "")) : 2400,
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString()
@@ -2892,7 +2941,7 @@ window.addEventListener('error', function(e) {
   window.addEventListener("error", e => {
     const grid = document.getElementById("grid");
     if (grid && !grid.children.length) {
-      grid.innerHTML = '<div style="grid-column:1/-1;padding:18px;color:#fff;font-weight:800;">Calendar render error. Please clear imported data or reload v10.5.</div>';
+      grid.innerHTML = '<div style="grid-column:1/-1;padding:18px;color:#fff;font-weight:800;">Calendar render error. Please clear imported data or reload v10.6.</div>';
     }
   });
 </script>

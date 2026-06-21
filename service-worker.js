@@ -1,1 +1,1 @@
-// Fixed Horizon v9.9.4 stable: no fetch interception.
+// Fixed Horizon v10.6 stable: no fetch interception.
