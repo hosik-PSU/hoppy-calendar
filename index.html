@@ -240,14 +240,14 @@
     }
 
     .day.events-1 .pill,
-    .day.events-2 .pill,
-    .day.events-3 .pill {
+    .day.events-2 .pill {
       display: -webkit-box;
       -webkit-line-clamp: 3;
       -webkit-box-orient: vertical;
       max-height: 3.65em;
     }
 
+    .day.events-3 .pill,
     .day.events-many .pill {
       display: -webkit-box;
       -webkit-line-clamp: 2;
@@ -994,7 +994,7 @@
   };
 
   let state = {
-    version: "10.8",
+    version: "10.9",
     currentRegion: "kr",
     displayYear: 2026,
     displayMonth: 5,
@@ -1836,10 +1836,16 @@
       events = [];
     }
 
+    const addNewHtml = `
+      <div class="modal-actions">
+        <button class="modal-add-btn" data-add-date="${escapeHtml(date)}">+ Add new event on this date</button>
+      </div>
+    `;
+
     if (!events.length) {
-      list.innerHTML = `<div class="empty">No events on this date.</div>`;
+      list.innerHTML = addNewHtml + `<div class="empty">No events on this date.</div>`;
     } else {
-      list.innerHTML = events.map(ev => {
+      list.innerHTML = addNewHtml + events.map(ev => {
         return `
           <div class="item">
             <div class="item-title">${escapeHtml(displayEventText(ev) || "Untitled")}</div>
@@ -1863,6 +1869,23 @@
         });
       });
     }
+
+    list.querySelectorAll("[data-add-date]").forEach(btn => {
+      btn.addEventListener("click", e => {
+        e.stopPropagation();
+        const iso = btn.dataset.addDate || date;
+        $("eventDate").value = iso;
+        $("eventEndDate").value = "";
+        $("repeatRule").value = "NONE";
+        $("repeatUntilDate").value = "";
+        $("eventTitle").value = "";
+        resetEditMode();
+        updateRepeatUi();
+        closeModal();
+        render();
+        openEntryPanel();
+      });
+    });
 
     modal.style.display = "flex";
     armOverlayBack();
@@ -1931,7 +1954,7 @@
 
     $("monthTitle").innerHTML = calendarTitleHtml(state.displayYear, state.displayMonth);
     const vb = $("versionBadge");
-    if (vb) vb.textContent = "v10.8";
+    if (vb) vb.textContent = "v10.9";
 
     const grid = $("grid");
     grid.innerHTML = "";
@@ -2269,7 +2292,7 @@
         const data = JSON.parse(reader.result);
         if (!data || !Array.isArray(data.events)) throw new Error("invalid");
         if (!confirm("Replace current data with this backup?")) return;
-        state = Object.assign({ version: "10.8", currentRegion: "kr", displayYear: 2026, displayMonth: 0, events: [] }, data);
+        state = Object.assign({ version: "10.9", currentRegion: "kr", displayYear: 2026, displayMonth: 0, events: [] }, data);
         save();
         render();
       } catch {
