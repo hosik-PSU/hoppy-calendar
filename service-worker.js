@@ -1,1 +1,1 @@
-// Fixed Horizon v10.6 stable: no fetch interception.
+// HP Calendar v10.10: no fetch interception.
