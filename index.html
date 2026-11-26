@@ -861,6 +861,15 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" href="./icons/icon-192.png" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <style>
+    .backup-banner { display:none; margin:10px 12px 0; padding:12px 14px; border-radius:14px; background:#3a2c10; border:1px solid #d8a93b; color:#ffe9b0; font-size:14px; line-height:1.45; }
+    .backup-banner.open { display:block; }
+    .backup-banner button { margin-top:8px; margin-right:8px; border:0; border-radius:10px; padding:8px 12px; font-weight:700; background:#d8a93b; color:#171106; }
+    .backup-banner button.ghost { background:transparent; color:#ffe9b0; border:1px solid #d8a93b; }
+    .menu-panel .menu-divider { height:1px; background:rgba(255,255,255,.16); margin:6px 4px; }
+    .menu-panel .drive-status { padding:6px 10px; font-size:12px; line-height:1.4; color:#b8c2ce; white-space:normal; }
+  </style>
 
 </head>
 <body>
@@ -879,11 +888,23 @@
           <button id="restoreBtn">Restore JSON</button>
           <button id="exportIcsBtn">Export ICS</button>
           <button id="importIcsBtn">Import ICS</button>
+          <div class="menu-divider"></div>
+          <button id="driveConnectBtn">Google Drive 백업 연결</button>
+          <button id="driveBackupBtn">지금 드라이브에 백업</button>
+          <button id="driveRestoreBtn">드라이브에서 복원</button>
+          <div class="drive-status" id="driveStatus">드라이브 백업: 연결 안 됨</div>
+          <div class="menu-divider"></div>
           <button class="danger" id="clearBtn">Clear This Calendar</button>
         </div>
       </div>
     </div>
   </header>
+
+  <div class="backup-banner" id="backupBanner">
+    <div id="backupBannerText">백업한 지 오래됐어요. 폰을 잃으면 일정이 모두 사라져요.</div>
+    <button id="backupBannerBtn">지금 백업 (JSON 파일)</button>
+    <button class="ghost" id="backupBannerClose">닫기</button>
+  </div>
 
   <section class="mode-row">
     <div class="mode active" data-region="kr">KOREA</div>
@@ -989,6 +1010,22 @@
   "use strict";
 
   const STORAGE_KEY = "fixed_horizon_v6_basic_fixed_time";
+  const STORAGE_KEY_PREV = STORAGE_KEY + "_prev";
+  const META_KEY = "fixed_horizon_meta_v1";
+  const DRIVE_BACKUP_FILENAME = "hp-calendar-backup.json";
+  const BACKUP_REMIND_MS = 30 * 24 * 60 * 60 * 1000;
+
+  let meta = { lastBackupAt: 0, lastDriveBackupAt: 0, driveFileId: "", driveClientId: "", driveConnected: false };
+  function loadMeta() {
+    try {
+      const raw = localStorage.getItem(META_KEY);
+      if (raw) meta = Object.assign(meta, JSON.parse(raw));
+    } catch (_) {}
+  }
+  function saveMeta() {
+    try { localStorage.setItem(META_KEY, JSON.stringify(meta)); } catch (_) {}
+  }
+  loadMeta();
 
   const REGIONS = {
     kr: {
@@ -1014,7 +1051,7 @@
   };
 
   let state = {
-    version: "10.10",
+    version: "10.11",
     currentRegion: "kr",
     displayYear: 2026,
     displayMonth: 5,
@@ -1510,21 +1547,49 @@
   }
 
   function save() {
+    const serialized = JSON.stringify(state);
+    let old = null;
+    try { old = localStorage.getItem(STORAGE_KEY); } catch (_) {}
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-      return true;
+      localStorage.setItem(STORAGE_KEY, serialized);
     } catch (e) {
-      console.error("Fixed Horizon save failed", e);
-      alert("Calendar data is too large to save on this device. Please clear old test data or import a smaller calendar.");
-      return false;
+      // Free the safety copy and retry once before giving up.
+      try { localStorage.removeItem(STORAGE_KEY_PREV); } catch (_) {}
+      try {
+        localStorage.setItem(STORAGE_KEY, serialized);
+      } catch (e2) {
+        console.error("Fixed Horizon save failed", e2);
+        alert("Calendar data is too large to save on this device. Please clear old test data or import a smaller calendar.");
+        return false;
+      }
     }
+    // Keep the previous good state as a safety copy.
+    if (old && old !== serialized) {
+      try { localStorage.setItem(STORAGE_KEY_PREV, old); } catch (_) {}
+    }
+    scheduleDriveBackup();
+    return true;
   }
 
   function load() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return;
-      const data = JSON.parse(raw);
+      let data = null;
+      let recovered = false;
+      try { data = JSON.parse(raw); } catch (_) { data = null; }
+      if (!data || !Array.isArray(data.events)) {
+        // Main copy is damaged: fall back to the previous good copy.
+        try {
+          const prevRaw = localStorage.getItem(STORAGE_KEY_PREV);
+          const prevData = prevRaw ? JSON.parse(prevRaw) : null;
+          if (prevData && Array.isArray(prevData.events)) { data = prevData; recovered = true; }
+        } catch (_) {}
+      }
+      if (!data || !Array.isArray(data.events)) {
+        alert("Saved data could not be loaded.");
+        return;
+      }
       if (Array.isArray(data.events)) state = Object.assign(state, data);
       if (state.currentRegion !== "kr" && state.currentRegion !== "us") state.currentRegion = "kr";
       if (!Number.isFinite(Number(state.displayYear)) || Number(state.displayYear) < 1900 || Number(state.displayYear) > 2100) state.displayYear = 2026;
@@ -1534,6 +1599,7 @@
       // Timezone firewall and time parser: region decides timezone, leading time decides sorting.
       state.events = state.events.map(normalizeEvent);
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      if (recovered) alert("저장된 데이터가 깨져 있어서, 직전 사본으로 복구했어요.");
     } catch (e) {
       alert("Saved data could not be loaded.");
     }
@@ -1974,7 +2040,7 @@
 
     $("monthTitle").innerHTML = calendarTitleHtml(state.displayYear, state.displayMonth);
     const vb = $("versionBadge");
-    if (vb) vb.textContent = "v10.10";
+    if (vb) vb.textContent = "v10.11";
 
     const grid = $("grid");
     grid.innerHTML = "";
@@ -2303,6 +2369,18 @@
   function backupJson() {
     const stamp = new Date().toISOString().slice(0, 10);
     download(`fixed-horizon-${stamp}.json`, JSON.stringify(state, null, 2), "application/json;charset=utf-8");
+    meta.lastBackupAt = Date.now();
+    saveMeta();
+    checkBackupBanner();
+  }
+
+  function applyBackupData(data) {
+    if (!data || !Array.isArray(data.events)) return false;
+    state = Object.assign({ version: "10.11", currentRegion: "kr", displayYear: 2026, displayMonth: 0, events: [] }, data);
+    state.events = state.events.map(normalizeEvent);
+    save();
+    render();
+    return true;
   }
 
   function restoreJson(file) {
@@ -2312,14 +2390,224 @@
         const data = JSON.parse(reader.result);
         if (!data || !Array.isArray(data.events)) throw new Error("invalid");
         if (!confirm("Replace current data with this backup?")) return;
-        state = Object.assign({ version: "10.10", currentRegion: "kr", displayYear: 2026, displayMonth: 0, events: [] }, data);
-        save();
-        render();
+        applyBackupData(data);
       } catch {
         alert("Invalid JSON backup file.");
       }
     };
     reader.readAsText(file);
+  }
+
+  // ---- Backup care + Google Drive auto backup (v10.11) ----
+  function fmtTime(ts) {
+    if (!ts) return "없음";
+    const d = new Date(ts);
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  function refreshDriveStatus() {
+    const el = $("driveStatus");
+    if (!el) return;
+    if (!meta.driveClientId) el.textContent = "드라이브 백업: 설정 안 됨 (연결 버튼으로 시작)";
+    else if (!meta.driveConnected) el.textContent = "드라이브 백업: 연결 필요";
+    else if (meta.lastDriveBackupAt) el.textContent = `드라이브 백업: 켜짐 · 마지막 ${fmtTime(meta.lastDriveBackupAt)}`;
+    else el.textContent = "드라이브 백업: 켜짐 · 아직 백업 없음";
+  }
+
+  function checkBackupBanner() {
+    const banner = $("backupBanner");
+    if (!banner) return;
+    const last = Math.max(meta.lastBackupAt || 0, meta.lastDriveBackupAt || 0);
+    const stale = state.events.length > 0 && (Date.now() - last > BACKUP_REMIND_MS);
+    banner.classList.toggle("open", stale);
+    if (stale) {
+      $("backupBannerText").textContent = last
+        ? `마지막 백업이 ${Math.floor((Date.now() - last) / 86400000)}일 전이에요. 폰을 잃으면 그 뒤 일정이 모두 사라져요.`
+        : "아직 백업이 한 번도 없어요. 폰을 잃으면 일정이 모두 사라져요.";
+    }
+  }
+
+  let driveToken = null;
+  let driveTokenExpiry = 0;
+  let driveTokenClient = null;
+  let driveBackupTimer = null;
+  let driveBusy = false;
+
+  function ensureClientId(forceNew) {
+    if (meta.driveClientId && !forceNew) return true;
+    const id = prompt("Google Drive 백업에 사용할 Client ID를 입력하세요.\n(만드는 방법은 안내문을 참고하세요. 한 번만 입력하면 됩니다.)");
+    if (id && id.trim()) {
+      if (meta.driveClientId !== id.trim()) {
+        meta.driveClientId = id.trim();
+        driveTokenClient = null;
+        driveToken = null;
+        driveTokenExpiry = 0;
+      }
+      saveMeta();
+      return true;
+    }
+    return false;
+  }
+
+  function getTokenClient() {
+    if (!window.google || !google.accounts || !google.accounts.oauth2) return null;
+    if (driveTokenClient) return driveTokenClient;
+    driveTokenClient = google.accounts.oauth2.initTokenClient({
+      client_id: meta.driveClientId,
+      scope: "https://www.googleapis.com/auth/drive.appdata",
+      callback: () => {},
+    });
+    return driveTokenClient;
+  }
+
+  function requestDriveToken(interactive) {
+    return new Promise((resolve, reject) => {
+      if (driveToken && Date.now() < driveTokenExpiry - 60000) { resolve(driveToken); return; }
+      const client = getTokenClient();
+      if (!client) { reject(new Error("google-not-loaded")); return; }
+      client.callback = (resp) => {
+        if (resp && resp.access_token) {
+          driveToken = resp.access_token;
+          driveTokenExpiry = Date.now() + (Number(resp.expires_in || 3600) * 1000);
+          resolve(driveToken);
+        } else {
+          reject(new Error("no-token"));
+        }
+      };
+      client.error_callback = (err) => reject(err || new Error("token-error"));
+      try {
+        client.requestAccessToken({ prompt: interactive ? "consent" : "" });
+      } catch (e) { reject(e); }
+    });
+  }
+
+  async function driveFindBackupFile(token) {
+    const q = encodeURIComponent(`name='${DRIVE_BACKUP_FILENAME}'`);
+    const res = await fetch(`https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&fields=files(id,name,modifiedTime)&q=${q}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) throw new Error("drive-list-" + res.status);
+    const data = await res.json();
+    return (data.files && data.files[0]) || null;
+  }
+
+  async function driveUploadBackup(token) {
+    const body = JSON.stringify(state);
+    let fileId = meta.driveFileId || "";
+    if (!fileId) {
+      const found = await driveFindBackupFile(token);
+      if (found) fileId = found.id;
+    }
+    if (fileId) {
+      const res = await fetch(`https://www.googleapis.com/upload/drive/v3/files/${fileId}?uploadType=media`, {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body,
+      });
+      if (res.ok) { meta.driveFileId = fileId; saveMeta(); return; }
+      if (res.status !== 404) throw new Error("drive-update-" + res.status);
+      fileId = "";
+      meta.driveFileId = "";
+    }
+    const boundary = "hpcal" + Date.now();
+    const metadata = JSON.stringify({ name: DRIVE_BACKUP_FILENAME, parents: ["appDataFolder"] });
+    const multipart = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadata}\r\n--${boundary}\r\nContent-Type: application/json\r\n\r\n${body}\r\n--${boundary}--`;
+    const res = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": `multipart/related; boundary=${boundary}` },
+      body: multipart,
+    });
+    if (!res.ok) throw new Error("drive-create-" + res.status);
+    const data = await res.json();
+    meta.driveFileId = data.id || "";
+    saveMeta();
+  }
+
+  async function driveDownloadBackup(token) {
+    let fileId = meta.driveFileId || "";
+    if (!fileId) {
+      const found = await driveFindBackupFile(token);
+      if (found) fileId = found.id;
+    }
+    if (!fileId) return null;
+    const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) throw new Error("drive-download-" + res.status);
+    return res.json();
+  }
+
+  async function backupToDriveNow(interactive) {
+    if (driveBusy) return false;
+    if (!meta.driveClientId) {
+      if (interactive) alert("먼저 'Google Drive 백업 연결'을 눌러 설정해 주세요.");
+      return false;
+    }
+    driveBusy = true;
+    try {
+      const token = await requestDriveToken(interactive);
+      await driveUploadBackup(token);
+      meta.driveConnected = true;
+      meta.lastDriveBackupAt = Date.now();
+      saveMeta();
+      refreshDriveStatus();
+      checkBackupBanner();
+      return true;
+    } catch (e) {
+      console.error("Drive backup failed", e);
+      if (interactive) alert("드라이브 백업에 실패했어요. 연결 상태를 확인해 주세요.");
+      return false;
+    } finally {
+      driveBusy = false;
+    }
+  }
+
+  function scheduleDriveBackup() {
+    if (!meta.driveConnected || !meta.driveClientId) return;
+    if (driveBackupTimer) clearTimeout(driveBackupTimer);
+    driveBackupTimer = setTimeout(() => { backupToDriveNow(false); }, 8000);
+  }
+
+  async function connectDrive() {
+    if (meta.driveClientId) {
+      if (!confirm("저장된 Client ID로 드라이브에 연결할까요?\n취소를 누르면 새 Client ID를 입력할 수 있어요.")) {
+        if (!ensureClientId(true)) return;
+      }
+    } else if (!ensureClientId(false)) return;
+    if (!window.google) {
+      alert("구글 로그인 도구가 아직 로딩 중이에요. 잠시 후 다시 눌러 주세요.");
+      return;
+    }
+    const ok = await backupToDriveNow(true);
+    if (ok) alert("구글 드라이브 백업이 연결됐어요. 이제 일정이 바뀔 때마다 자동으로 백업돼요.");
+  }
+
+  async function restoreFromDrive() {
+    if (!meta.driveClientId) {
+      alert("먼저 'Google Drive 백업 연결'을 눌러 설정해 주세요.");
+      return;
+    }
+    try {
+      const token = await requestDriveToken(true);
+      const data = await driveDownloadBackup(token);
+      if (!data) { alert("드라이브에 백업 파일이 없어요."); return; }
+      if (!Array.isArray(data.events)) { alert("드라이브 백업 파일이 올바르지 않아요."); return; }
+      if (!confirm("드라이브 백업으로 현재 데이터를 교체할까요?")) return;
+      if (applyBackupData(data)) {
+        meta.driveConnected = true;
+        saveMeta();
+        refreshDriveStatus();
+        alert("드라이브 백업에서 복원했어요.");
+      }
+    } catch (e) {
+      console.error("Drive restore failed", e);
+      alert("드라이브 복원에 실패했어요.");
+    }
+  }
+
+  function initBackupCare() {
+    refreshDriveStatus();
+    checkBackupBanner();
   }
 
   function icsEscape(text) {
@@ -2337,7 +2625,7 @@
     const lines = [
       "BEGIN:VCALENDAR",
       "VERSION:2.0",
-      "PRODID:-//Fixed Horizon//PWA-v10.10-STABLE//EN",
+      "PRODID:-//Fixed Horizon//PWA-v10.11-STABLE//EN",
       "CALSCALE:GREGORIAN",
       `X-WR-CALNAME:${r.label}`,
       `X-WR-TIMEZONE:${r.timezone}`
@@ -2992,6 +3280,12 @@
     });
 
     $("clearBtn").addEventListener("click", clearCurrentCalendar);
+
+    $("driveConnectBtn").addEventListener("click", connectDrive);
+    $("driveBackupBtn").addEventListener("click", () => backupToDriveNow(true));
+    $("driveRestoreBtn").addEventListener("click", restoreFromDrive);
+    $("backupBannerBtn").addEventListener("click", backupJson);
+    $("backupBannerClose").addEventListener("click", () => $("backupBanner").classList.remove("open"));
     $("closeModal").addEventListener("click", closeModal);
     $("modal").addEventListener("click", e => {
       if (e.target.id === "modal") closeModal();
@@ -3001,6 +3295,7 @@
   load();
   wire();
   setToday();
+  initBackupCare();
 })();
 </script>
 
@@ -3019,7 +3314,7 @@ window.addEventListener('error', function(e) {
   window.addEventListener("error", e => {
     const grid = document.getElementById("grid");
     if (grid && !grid.children.length) {
-      grid.innerHTML = '<div style="grid-column:1/-1;padding:18px;color:#fff;font-weight:800;">Calendar render error. Please clear imported data or reload v10.10.</div>';
+      grid.innerHTML = '<div style="grid-column:1/-1;padding:18px;color:#fff;font-weight:800;">Calendar render error. Please clear imported data or reload v10.11.</div>';
     }
   });
 </script>
