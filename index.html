@@ -1052,7 +1052,7 @@
   };
 
   let state = {
-    version: "10.13",
+    version: "10.14",
     currentRegion: "kr",
     displayYear: 2026,
     displayMonth: 5,
@@ -2031,6 +2031,34 @@
     return map;
   }
 
+  const MULTI_COLORS = ["#60a5fa", "#7bd88f", "#f6c66b", "#b38cff", "#f78fb3", "#4fd8c8"];
+  function multiDayColorMap(eventsByDate) {
+    const byKey = new Map();
+    for (const list of eventsByDate.values()) {
+      for (const ev of list) {
+        if (!isMultiDay(ev) || isHolidayEvent(ev)) continue;
+        const key = ev.id || `${ev.date}|${ev.endDate}|${ev.title}`;
+        if (!byKey.has(key)) byKey.set(key, { key, start: ev.date, end: ev.endDate });
+      }
+    }
+    const items = [...byKey.values()].sort((a, b) =>
+      compareIsoDate(a.start, b.start) || compareIsoDate(b.end, a.end) || (a.key < b.key ? -1 : 1));
+    const colored = [];
+    const result = new Map();
+    for (const it of items) {
+      const used = new Set();
+      for (const c of colored) {
+        if (compareIsoDate(it.start, c.end) <= 0 && compareIsoDate(c.start, it.end) <= 0) used.add(c.colorIdx);
+      }
+      let idx = 0;
+      while (idx < MULTI_COLORS.length && used.has(idx)) idx++;
+      if (idx >= MULTI_COLORS.length) idx = 0;
+      result.set(it.key, MULTI_COLORS[idx]);
+      colored.push({ start: it.start, end: it.end, colorIdx: idx });
+    }
+    return result;
+  }
+
   function render() {
     applyTheme();
     if (!Number.isFinite(Number(state.displayYear)) || !Number.isFinite(Number(state.displayMonth))) {
@@ -2041,7 +2069,7 @@
 
     $("monthTitle").innerHTML = calendarTitleHtml(state.displayYear, state.displayMonth);
     const vb = $("versionBadge");
-    if (vb) vb.textContent = "v10.13";
+    if (vb) vb.textContent = "v10.14";
 
     const grid = $("grid");
     grid.innerHTML = "";
@@ -2112,6 +2140,7 @@
       console.warn("Event render skipped:", err);
       eventsByDate = new Map();
     }
+    const multiColors = multiDayColorMap(eventsByDate);
 
     for (const [iso, cell] of cellByIso.entries()) {
       const list = eventsByDate.get(iso) || [];
@@ -2127,16 +2156,19 @@
       list.slice(0, visibleLimit).forEach(ev => {
         const txt = displayEventText(ev);
         const classes = ["pill"];
+        let style = "";
         if (isHolidayEvent(ev)) {
           classes.push("holiday");
         } else if (isMultiDay(ev)) {
           classes.push("multi-day");
+          const mc = multiColors.get(ev.id || `${ev.date}|${ev.endDate}|${ev.title}`);
+          if (mc) style = ` style="border-left-color:${mc};background:color-mix(in srgb, ${mc} 32%, rgba(255,255,255,.08))"`;
           if (!multiStartMarked) {
             classes.push("multi-start");
             multiStartMarked = true;
           }
         }
-        eventsHtml += `<div class="${classes.join(" ")}" data-open="${iso}">${escapeHtml(txt)}</div>`;
+        eventsHtml += `<div class="${classes.join(" ")}"${style} data-open="${iso}">${escapeHtml(txt)}</div>`;
       });
       if (list.length > visibleLimit) eventsHtml += `<div class="more" data-open="${iso}">+${list.length - visibleLimit}</div>`;
 
@@ -2377,7 +2409,7 @@
 
   function applyBackupData(data) {
     if (!data || !Array.isArray(data.events)) return false;
-    state = Object.assign({ version: "10.13", currentRegion: "kr", displayYear: 2026, displayMonth: 0, events: [] }, data);
+    state = Object.assign({ version: "10.14", currentRegion: "kr", displayYear: 2026, displayMonth: 0, events: [] }, data);
     state.events = state.events.map(normalizeEvent);
     save();
     render();
@@ -2653,7 +2685,7 @@
     const lines = [
       "BEGIN:VCALENDAR",
       "VERSION:2.0",
-      "PRODID:-//Fixed Horizon//PWA-v10.13-STABLE//EN",
+      "PRODID:-//Fixed Horizon//PWA-v10.14-STABLE//EN",
       "CALSCALE:GREGORIAN",
       `X-WR-CALNAME:${r.label}`,
       `X-WR-TIMEZONE:${r.timezone}`
@@ -3342,7 +3374,7 @@ window.addEventListener('error', function(e) {
   window.addEventListener("error", e => {
     const grid = document.getElementById("grid");
     if (grid && !grid.children.length) {
-      grid.innerHTML = '<div style="grid-column:1/-1;padding:18px;color:#fff;font-weight:800;">Calendar render error. Please clear imported data or reload v10.13.</div>';
+      grid.innerHTML = '<div style="grid-column:1/-1;padding:18px;color:#fff;font-weight:800;">Calendar render error. Please clear imported data or reload v10.14.</div>';
     }
   });
 </script>
