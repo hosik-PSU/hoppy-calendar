@@ -1015,7 +1015,7 @@
   const DRIVE_BACKUP_FILENAME = "hp-calendar-backup.json";
   const BACKUP_REMIND_MS = 30 * 24 * 60 * 60 * 1000;
 
-  let meta = { lastBackupAt: 0, lastDriveBackupAt: 0, driveFileId: "", driveClientId: "", driveConnected: false };
+  let meta = { lastBackupAt: 0, lastDriveBackupAt: 0, driveFileId: "", driveClientId: "", driveConnected: false, driveAccountEmail: "" };
   function loadMeta() {
     try {
       const raw = localStorage.getItem(META_KEY);
@@ -1051,7 +1051,7 @@
   };
 
   let state = {
-    version: "10.11",
+    version: "10.12",
     currentRegion: "kr",
     displayYear: 2026,
     displayMonth: 5,
@@ -2040,7 +2040,7 @@
 
     $("monthTitle").innerHTML = calendarTitleHtml(state.displayYear, state.displayMonth);
     const vb = $("versionBadge");
-    if (vb) vb.textContent = "v10.11";
+    if (vb) vb.textContent = "v10.12";
 
     const grid = $("grid");
     grid.innerHTML = "";
@@ -2376,7 +2376,7 @@
 
   function applyBackupData(data) {
     if (!data || !Array.isArray(data.events)) return false;
-    state = Object.assign({ version: "10.11", currentRegion: "kr", displayYear: 2026, displayMonth: 0, events: [] }, data);
+    state = Object.assign({ version: "10.12", currentRegion: "kr", displayYear: 2026, displayMonth: 0, events: [] }, data);
     state.events = state.events.map(normalizeEvent);
     save();
     render();
@@ -2398,7 +2398,7 @@
     reader.readAsText(file);
   }
 
-  // ---- Backup care + Google Drive auto backup (v10.11) ----
+  // ---- Backup care + Google Drive auto backup (v10.12) ----
   function fmtTime(ts) {
     if (!ts) return "없음";
     const d = new Date(ts);
@@ -2408,10 +2408,11 @@
   function refreshDriveStatus() {
     const el = $("driveStatus");
     if (!el) return;
+    const acct = meta.driveAccountEmail ? ` · ${meta.driveAccountEmail}` : "";
     if (!meta.driveClientId) el.textContent = "드라이브 백업: 설정 안 됨 (연결 버튼으로 시작)";
     else if (!meta.driveConnected) el.textContent = "드라이브 백업: 연결 필요";
-    else if (meta.lastDriveBackupAt) el.textContent = `드라이브 백업: 켜짐 · 마지막 ${fmtTime(meta.lastDriveBackupAt)}`;
-    else el.textContent = "드라이브 백업: 켜짐 · 아직 백업 없음";
+    else if (meta.lastDriveBackupAt) el.textContent = `드라이브 백업: 켜짐${acct} · 마지막 ${fmtTime(meta.lastDriveBackupAt)}`;
+    else el.textContent = `드라이브 백업: 켜짐${acct} · 아직 백업 없음`;
   }
 
   function checkBackupBanner() {
@@ -2432,6 +2433,7 @@
   let driveTokenClient = null;
   let driveBackupTimer = null;
   let driveBusy = false;
+  let driveAutoRetryAfter = 0;
 
   function ensureClientId(forceNew) {
     if (meta.driveClientId && !forceNew) return true;
@@ -2454,7 +2456,7 @@
     if (driveTokenClient) return driveTokenClient;
     driveTokenClient = google.accounts.oauth2.initTokenClient({
       client_id: meta.driveClientId,
-      scope: "https://www.googleapis.com/auth/drive.appdata",
+      scope: "https://www.googleapis.com/auth/drive.appdata email",
       callback: () => {},
     });
     return driveTokenClient;
@@ -2463,22 +2465,42 @@
   function requestDriveToken(interactive) {
     return new Promise((resolve, reject) => {
       if (driveToken && Date.now() < driveTokenExpiry - 60000) { resolve(driveToken); return; }
+      if (!interactive && Date.now() < driveAutoRetryAfter) { reject(new Error("auto-paused")); return; }
       const client = getTokenClient();
       if (!client) { reject(new Error("google-not-loaded")); return; }
+      const pauseAuto = () => { if (!interactive) driveAutoRetryAfter = Date.now() + 6 * 60 * 60 * 1000; };
       client.callback = (resp) => {
         if (resp && resp.access_token) {
           driveToken = resp.access_token;
           driveTokenExpiry = Date.now() + (Number(resp.expires_in || 3600) * 1000);
+          driveAutoRetryAfter = 0;
           resolve(driveToken);
         } else {
+          pauseAuto();
           reject(new Error("no-token"));
         }
       };
-      client.error_callback = (err) => reject(err || new Error("token-error"));
+      client.error_callback = (err) => { pauseAuto(); reject(err || new Error("token-error")); };
       try {
-        client.requestAccessToken({ prompt: interactive ? "consent" : "" });
-      } catch (e) { reject(e); }
+        const req = { prompt: interactive ? "consent" : "" };
+        if (meta.driveAccountEmail) req.hint = meta.driveAccountEmail;
+        client.requestAccessToken(req);
+      } catch (e) { pauseAuto(); reject(e); }
     });
+  }
+
+  async function rememberDriveAccount(token) {
+    try {
+      const res = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return;
+      const info = await res.json();
+      if (info && info.email && meta.driveAccountEmail !== info.email) {
+        meta.driveAccountEmail = info.email;
+        saveMeta();
+      }
+    } catch (_) {}
   }
 
   async function driveFindBackupFile(token) {
@@ -2546,6 +2568,7 @@
     driveBusy = true;
     try {
       const token = await requestDriveToken(interactive);
+      if (interactive) await rememberDriveAccount(token);
       await driveUploadBackup(token);
       meta.driveConnected = true;
       meta.lastDriveBackupAt = Date.now();
@@ -2625,7 +2648,7 @@
     const lines = [
       "BEGIN:VCALENDAR",
       "VERSION:2.0",
-      "PRODID:-//Fixed Horizon//PWA-v10.11-STABLE//EN",
+      "PRODID:-//Fixed Horizon//PWA-v10.12-STABLE//EN",
       "CALSCALE:GREGORIAN",
       `X-WR-CALNAME:${r.label}`,
       `X-WR-TIMEZONE:${r.timezone}`
@@ -3314,7 +3337,7 @@ window.addEventListener('error', function(e) {
   window.addEventListener("error", e => {
     const grid = document.getElementById("grid");
     if (grid && !grid.children.length) {
-      grid.innerHTML = '<div style="grid-column:1/-1;padding:18px;color:#fff;font-weight:800;">Calendar render error. Please clear imported data or reload v10.11.</div>';
+      grid.innerHTML = '<div style="grid-column:1/-1;padding:18px;color:#fff;font-weight:800;">Calendar render error. Please clear imported data or reload v10.12.</div>';
     }
   });
 </script>
