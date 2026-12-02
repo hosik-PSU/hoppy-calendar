@@ -893,6 +893,7 @@
           <button id="driveBackupBtn">지금 드라이브에 백업</button>
           <button id="driveRestoreBtn">드라이브에서 복원</button>
           <div class="drive-status" id="driveStatus">드라이브 백업: 연결 안 됨</div>
+          <div class="drive-status" id="versionBadge"></div>
           <div class="menu-divider"></div>
           <button class="danger" id="clearBtn">Clear This Calendar</button>
         </div>
@@ -1051,7 +1052,7 @@
   };
 
   let state = {
-    version: "10.12",
+    version: "10.13",
     currentRegion: "kr",
     displayYear: 2026,
     displayMonth: 5,
@@ -2040,7 +2041,7 @@
 
     $("monthTitle").innerHTML = calendarTitleHtml(state.displayYear, state.displayMonth);
     const vb = $("versionBadge");
-    if (vb) vb.textContent = "v10.12";
+    if (vb) vb.textContent = "v10.13";
 
     const grid = $("grid");
     grid.innerHTML = "";
@@ -2376,7 +2377,7 @@
 
   function applyBackupData(data) {
     if (!data || !Array.isArray(data.events)) return false;
-    state = Object.assign({ version: "10.12", currentRegion: "kr", displayYear: 2026, displayMonth: 0, events: [] }, data);
+    state = Object.assign({ version: "10.13", currentRegion: "kr", displayYear: 2026, displayMonth: 0, events: [] }, data);
     state.events = state.events.map(normalizeEvent);
     save();
     render();
@@ -2398,7 +2399,7 @@
     reader.readAsText(file);
   }
 
-  // ---- Backup care + Google Drive auto backup (v10.12) ----
+  // ---- Backup care + Google Drive auto backup (v10.13) ----
   function fmtTime(ts) {
     if (!ts) return "없음";
     const d = new Date(ts);
@@ -2434,6 +2435,8 @@
   let driveBackupTimer = null;
   let driveBusy = false;
   let driveAutoRetryAfter = 0;
+  let driveLastTokenTryAt = 0;
+  const DRIVE_AUTO_TOKEN_TRY_GAP_MS = 30 * 60 * 1000;
 
   function ensureClientId(forceNew) {
     if (meta.driveClientId && !forceNew) return true;
@@ -2466,6 +2469,8 @@
     return new Promise((resolve, reject) => {
       if (driveToken && Date.now() < driveTokenExpiry - 60000) { resolve(driveToken); return; }
       if (!interactive && Date.now() < driveAutoRetryAfter) { reject(new Error("auto-paused")); return; }
+      if (!interactive && Date.now() - driveLastTokenTryAt < DRIVE_AUTO_TOKEN_TRY_GAP_MS) { reject(new Error("throttled")); return; }
+      driveLastTokenTryAt = Date.now();
       const client = getTokenClient();
       if (!client) { reject(new Error("google-not-loaded")); return; }
       const pauseAuto = () => { if (!interactive) driveAutoRetryAfter = Date.now() + 6 * 60 * 60 * 1000; };
@@ -2648,7 +2653,7 @@
     const lines = [
       "BEGIN:VCALENDAR",
       "VERSION:2.0",
-      "PRODID:-//Fixed Horizon//PWA-v10.12-STABLE//EN",
+      "PRODID:-//Fixed Horizon//PWA-v10.13-STABLE//EN",
       "CALSCALE:GREGORIAN",
       `X-WR-CALNAME:${r.label}`,
       `X-WR-TIMEZONE:${r.timezone}`
@@ -3337,7 +3342,7 @@ window.addEventListener('error', function(e) {
   window.addEventListener("error", e => {
     const grid = document.getElementById("grid");
     if (grid && !grid.children.length) {
-      grid.innerHTML = '<div style="grid-column:1/-1;padding:18px;color:#fff;font-weight:800;">Calendar render error. Please clear imported data or reload v10.12.</div>';
+      grid.innerHTML = '<div style="grid-column:1/-1;padding:18px;color:#fff;font-weight:800;">Calendar render error. Please clear imported data or reload v10.13.</div>';
     }
   });
 </script>
